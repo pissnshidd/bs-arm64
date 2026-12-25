@@ -517,7 +517,7 @@ Steam Frame. The final on-device launch test is still required.
 | VR | SteamVR (OpenXR) |
 | Mods | Focused 1.44.1 target: BSIPA $BSIPA_VERSIONS; existing Harmony mods are candidates, not yet Frame-tested. No additional mods ported. |
 
-Check your Proton version before installing; it must match one of the tags above. Replace `<proton-folder>` with the installed folder name:
+Check your Proton version before installing; it must match one of the tags above. Replace the proton-folder placeholder with the installed folder name:
 
 \`\`\`sh
 cat ~/.steam/steam/steamapps/common/<proton-folder>/version
