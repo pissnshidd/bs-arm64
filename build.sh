@@ -41,6 +41,16 @@ if [ -n "${BS_ARM64_PROTON:-}" ] && [ "$BS_ARM64_PROTON" != "$PROTON_TAG" ]; the
     OUT=$ROOT/out-$PROTON_TAG
     OBJ=$ROOT/obj-$PROTON_TAG
 fi
+
+# Pin sets can override the source repositories (for example CachyOS Proton/Wine).
+# Keep Valve as the default for the existing pin sets.
+PROTON_REPO=${PROTON_REPO:-https://github.com/ValveSoftware/Proton.git}
+WINE_REPO=${WINE_REPO:-https://github.com/ValveSoftware/wine.git}
+DXVK_REPO=${DXVK_REPO:-https://github.com/ValveSoftware/dxvk.git}
+PROTON_WEB=${PROTON_WEB:-${PROTON_REPO%.git}}
+WINE_WEB=${WINE_WEB:-${WINE_REPO%.git}}
+DXVK_WEB=${DXVK_WEB:-${DXVK_REPO%.git}}
+
 JOBS=$(nproc)
 mkdir -p "$DEPS" "$SRC" "$OUT" "$OBJ"
 
@@ -87,10 +97,10 @@ step_toolchain() {
 
 step_fetch() {
     log "sources"
-    [ -d "$PROTON/.git" ] || git clone -q --depth 1 --branch "$PROTON_TAG" https://github.com/ValveSoftware/Proton.git "$PROTON"
-    git_fetch_commit https://github.com/ValveSoftware/wine.git "$WINE_COMMIT" "$WINE"
+    [ -d "$PROTON/.git" ] || git clone -q --depth 1 --branch "$PROTON_TAG" "$PROTON_REPO" "$PROTON"
+    git_fetch_commit "$WINE_REPO" "$WINE_COMMIT" "$WINE"
     if [ ! -d "$DXVK/.git" ]; then
-        git clone -q https://github.com/ValveSoftware/dxvk.git "$DXVK"
+        git clone -q "$DXVK_REPO" "$DXVK"
         git -C "$DXVK" checkout -q "$DXVK_COMMIT"
         git -C "$DXVK" submodule update -q --init --recursive
     fi
@@ -113,7 +123,7 @@ step_wine_tools() {
     (cd "$WINE/dlls/winevulkan" && python3 make_vulkan -x vk.xml -X video.xml)
     mkdir -p "$WINE_TOOLS"
     (cd "$WINE_TOOLS" && PATH=$TC/bin:$PATH "$WINE/configure" -q --without-x --without-freetype \
-        --disable-tests --without-gstreamer --without-vulkan --without-wayland --without-alsa \
+        --enable-archs=aarch64 --disable-tests --without-gstreamer --without-vulkan --without-wayland --without-alsa \
         --without-pulse --without-dbus --without-gnutls --without-cups --without-sane --without-usb \
         --without-v4l2 --without-krb5 --without-netapi --without-opencl --without-pcap --without-sdl \
         --without-udev --without-unwind --without-gphoto --without-fontconfig >/dev/null)
@@ -355,8 +365,11 @@ RELEASE_DLLS=(lsteamclient_a64.dll wineopenxr_a64.dll steam_api64.dll openxr_loa
 step_package() {
     local version=${BS_ARM64_VERSION:-$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)}
     local name=bs-arm64-$version-$PROTON_TAG dist=$ROOT/dist
-    local stage=$dist/$name repo=${BS_ARM64_REPO_URL:-https://github.com/DaVarga/bs-arm64}
-    local bs_range="${BS_VERSIONS%% *}–${BS_VERSIONS##* }"
+    local stage=$dist/$name repo=${BS_ARM64_REPO_URL:-https://github.com/pissnshidd/bs-arm64}
+    local bs_range="$BS_VERSIONS"
+    if [[ "$BS_VERSIONS" == *\ * ]]; then
+        bs_range="${BS_VERSIONS%% *}–${BS_VERSIONS##* }"
+    fi
     log "package $name"
     # The manifest points every tested Proton version at the tarball named after PROTON_TAG
     case " $PROTON_TAGS " in *" $PROTON_TAG "*) ;; *) echo "PROTON_TAGS must include PROTON_TAG ($PROTON_TAG)" >&2; exit 1 ;; esac
@@ -435,10 +448,10 @@ license is in \`licenses/\`; this project's own code is MIT (\`LICENSE\`).
 | Component | Source |
 |---|---|
 | bs-arm64 (build script, patches, steam_api64, LIV_Bridge stub, installer) | $repo/tree/$rev |
-| Proton $PROTON_TAG (lsteamclient, wineopenxr, Steamworks SDK headers) | https://github.com/ValveSoftware/Proton/tree/$PROTON_TAG |
-| Wine, Proton's fork (private C++ runtime, winecrt0, headers, widl, winebuild; patches/wine includes upstream $WINE_CXX_EH_FIX) | https://github.com/ValveSoftware/wine/tree/$WINE_COMMIT |
-| musl (statically linked into the private Wine runtime) | https://github.com/ValveSoftware/wine/tree/$WINE_COMMIT/libs/musl |
-| DXVK, Proton's fork, with its submodules | https://github.com/ValveSoftware/dxvk/tree/$DXVK_COMMIT |
+| Proton $PROTON_TAG (lsteamclient, wineopenxr, Steamworks SDK headers) | $PROTON_WEB/tree/$PROTON_TAG |
+| Wine, Proton's fork (private C++ runtime, winecrt0, headers, widl, winebuild; patches/wine includes upstream $WINE_CXX_EH_FIX) | $WINE_WEB/tree/$WINE_COMMIT |
+| musl (statically linked into the private Wine runtime) | $WINE_WEB/tree/$WINE_COMMIT/libs/musl |
+| DXVK, Proton's fork, with its submodules | $DXVK_WEB/tree/$DXVK_COMMIT |
 | OpenXR-SDK $OPENXR_SDK_TAG | https://github.com/KhronosGroup/OpenXR-SDK/tree/$OPENXR_SDK_TAG |
 | zlib $ZLIB_VERSION | https://github.com/madler/zlib/releases/tag/v$ZLIB_VERSION |
 | Mono \`support/zlib-helper.c\` (Unity's fork) | https://github.com/Unity-Technologies/mono/blob/$UNITY_MONO_COMMIT/support/zlib-helper.c |
@@ -460,17 +473,23 @@ EOF
     # proton/*.env), so it is the same whichever build is packaged, and in any order.
     local proton_list
     proton_list=$(python3 - "$ROOT" "$dist/bs-arm64-manifest.json" "$version" \
-                  "$UNITY_VERSIONS" "$BS_VERSIONS" "$BSIPA_VERSIONS" <<'PY'
+                  "$UNITY_VERSIONS" "$BS_VERSIONS" "$BSIPA_VERSIONS" ${PINS_OVERRIDE:+"$PINS_OVERRIDE"} <<'PY'
 import json, re, sys
 from pathlib import Path
-root, path, version, unity, bs, bsipa = sys.argv[1:]
+root, path, version, unity, bs, bsipa = sys.argv[1:7]
+override = sys.argv[7] if len(sys.argv) > 7 else None
 
 def pins(file):
     return {key: value.strip('"') for key, value in re.findall(r'^([A-Z0-9_]+)=(.*)$', file.read_text(), re.M)}
 
-default = pins(Path(root, "versions.env"))
+if override:
+    pin_files = [Path(override)]
+    default = pins(Path(override))
+else:
+    pin_files = [Path(root, "versions.env"), *sorted(Path(root, "proton").glob("*.env"))]
+    default = pins(pin_files[0])
 versions = {}
-for file in [Path(root, "versions.env"), *sorted(Path(root, "proton").glob("*.env"))]:
+for file in pin_files:
     env = pins(file)
     artifact = f"bs-arm64-{version}-{env['PROTON_TAG']}.tar.gz"
     for tag in (env.get("PROTON_TAGS") or env["PROTON_TAG"]).split():
@@ -486,22 +505,22 @@ PY
 )
 
     cat > "$dist/RELEASE_NOTES.md" <<EOF
-Runs Beat Saber **$bs_range** as a native Windows ARM64 program under ARM64 Proton (tested on the
-Steam Frame) instead of emulating the x64 build with FEX.
+Runs Beat Saber **$bs_range** as a native Windows ARM64 program under ARM64 Proton on the
+Steam Frame. The final on-device launch test is still required.
 
 ## Works with
 
 | | |
 |---|---|
-| Proton | Steam's "Proton 11.0 (ARM64)", tested versions only: $proton_list |
+| Proton | ARM64 Proton pin: $proton_list |
 | Beat Saber | **$bs_range** (Unity ${UNITY_VERSIONS// /, }), e.g. a BSManager instance; the installer refuses other Unity engines |
 | VR | SteamVR (OpenXR) |
-| Mods | 1.41.1–1.44.1: BSIPA 4.3.7 or 4.3.8 with Harmony mods (tested: SiraUtil, BSML, SongCore, BS Utils, CustomSabersLite, HitScoreVisualizer). BeatMods has no mods for 1.40.9–1.40.13, and none yet for 1.44.2–1.46.0; BSIPA itself loads on all of them. |
+| Mods | Focused 1.44.1 target: BSIPA $BSIPA_VERSIONS; existing Harmony mods are candidates, not yet Frame-tested. No additional mods ported. |
 
-Check your Proton version before installing; it must print one of these (with an \`-arm64\` suffix):
+Check your Proton version before installing; it must match one of the tags above. Replace `<proton-folder>` with the installed folder name:
 
 \`\`\`sh
-cut -d' ' -f2 ~/.steam/steam/steamapps/common/"Proton 11.0 (ARM64)"/version
+cat ~/.steam/steam/steamapps/common/<proton-folder>/version
 \`\`\`
 
 The installer refuses any other Proton version, because the Steam and OpenXR libraries talk directly to
@@ -511,7 +530,7 @@ release that lists it. GE-Proton isn't supported.
 ## Install
 
 Easiest: the **ARM64 tab** of the Steam Frame BSManager fork
-(https://github.com/DaVarga/bs-manager) installs this release for you. By hand:
+(https://github.com/pissnshidd/bs-manager) installs this release for you. By hand:
 
 Work on a **copy** of your instance (BSManager can duplicate instances).
 
