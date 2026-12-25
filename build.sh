@@ -473,7 +473,7 @@ EOF
     # proton/*.env), so it is the same whichever build is packaged, and in any order.
     local proton_list
     proton_list=$(python3 - "$ROOT" "$dist/bs-arm64-manifest.json" "$version" \
-                  "$UNITY_VERSIONS" "$BS_VERSIONS" "$BSIPA_VERSIONS" ${PINS_OVERRIDE:+"$PINS_OVERRIDE"} <<'PY'
+                  "$UNITY_VERSIONS" "$BS_VERSIONS" "$BSIPA_VERSIONS" "$PINS_OVERRIDE" <<'PY'
 import json, re, sys
 from pathlib import Path
 root, path, version, unity, bs, bsipa = sys.argv[1:7]
